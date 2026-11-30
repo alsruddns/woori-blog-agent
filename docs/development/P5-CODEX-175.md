@@ -1,0 +1,10 @@
+# P5-CODEX-175: Restore background publication startup
+
+- Date: 2026-11-30 (Asia/Seoul).
+- Problem: The P174 console-free launcher omitted quotes around an interpreter path with no spaces. Strict process identity checks rejected the real Research Worker; startup then aborted before launching the Publication Worker on multiple logins. Manual and automatic dispatch could not progress.
+- Change: The launcher now emits the quoted interpreter and absolute script identities expected by existing process ownership guards. Research Worker recognition also accepts the previous exact unquoted path only when the path has no whitespace, retaining interpreter, module and allowed-argument checks. No process is force-killed and no old job is re-enqueued.
+- Publication status: Queue read state now accounts for the current public-write mode, master switch, current grant, approval and fresh worker instead of marking every queued job as manual action required whenever global mode is automatic. Job admission and publishing safety checks remain unchanged.
+- Incident result: The missing Publication Worker was safely started in the configured combined mode; one existing exact-approved manual job subsequently reached Blogger LIVE with successful readback. Another approved manual job was waiting for its available time, not missing approval. Automatic publication still requires an observed eligible new job.
+- Files: `scripts/launch-no-console.py`, `scripts/server-common.ps1`, `scripts/tests/service-lifecycle.Tests.ps1`, `services/api/woori/publication_read_state.py`, `services/api/tests/test_publication_read_state.py`, and this record.
+- Verification: 37 lifecycle/stop tests and 8 publication read-state tests passed, including exact command-line identity and automatic-mode manual queue tests. Ruff passed. Full service reflection, runtime verification and commit are recorded in Git and operations logs.
+- Remaining: Verify the next actual Windows logon and subsequent automatic publication; remote duplicate, rights and other existing publication gates remain active.

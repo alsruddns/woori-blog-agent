@@ -282,6 +282,7 @@ function Test-ExactCheckoutServiceProcess($ProcessInfo, [string]$ServiceName) {
       }
       $pathIsProjectInterpreter = $path -ieq $python -or ($basePython -and $path -ieq $basePython)
       $quotedVenv = [regex]::Escape('"' + $python + '"')
+      if ($python -notmatch '\s') { $quotedVenv = '(?:' + $quotedVenv + '|' + [regex]::Escape($python) + ')' }
       $workerOptions = '(?:\s+--(?:evaluation|once|diagnostic-only)|\s+--run-seconds\s+\d+)'
       return $pathIsProjectInterpreter -and
         $command -match ('^\s*' + $quotedVenv + '\s+-m\s+woori\.worker' + $workerOptions + '*\s*$')

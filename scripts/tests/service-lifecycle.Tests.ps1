@@ -3,6 +3,17 @@
 . (Join-Path $PSScriptRoot '..\manage-autostart.ps1') -Action status
 
 Describe 'Windows service lifecycle ownership and startup policy' {
+  It 'constructs worker command lines that the identity guard recognizes' {
+    $python = Join-Path $script:ProjectRoot '.venv\Scripts\python.exe'
+    $helper = Join-Path $script:ProjectRoot 'scripts\launch-no-console.py'
+    $code = 'import importlib.util,sys; s=importlib.util.spec_from_file_location("launcher",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.windows_command(sys.argv[2],sys.argv[3:]))'
+    $research = & $python -c $code $helper $python '-m' 'woori.worker'
+    $publication = & $python -c $code $helper $python (Join-Path $script:ProjectRoot 'scripts\publication-worker.py') '--operations-scheduled-auto-and-manual-and-trends' '--continuous'
+    $entry = [pscustomobject]@{ Id=411; ParentId=1; Path=$python; CommandLine=$research }
+    (Test-ExactCheckoutServiceProcess $entry 'worker') | Should Be $true
+    $entry.CommandLine = $publication
+    (Test-ExactCheckoutServiceProcess $entry 'publication_worker') | Should Be $true
+  }
   It 'launches a real child without a Windows console and redirects its output' {
     $logs = Get-ProjectLogDirectory
     $name = [guid]::NewGuid().ToString('N')
@@ -19,6 +30,8 @@ Describe 'Windows service lifecycle ownership and startup policy' {
     $python = Join-Path $script:ProjectRoot '.venv\Scripts\python.exe'
     $owned = [pscustomobject]@{ Id=410; ParentId=1; Path=$python; CommandLine="`"$python`" -m woori.worker" }
     $foreign = [pscustomobject]@{ Id=411; ParentId=1; Path='C:\other\.venv\Scripts\python.exe'; CommandLine='"C:\other\.venv\Scripts\python.exe" -m woori.worker' }
+    (Test-ExactCheckoutServiceProcess $owned 'worker') | Should Be $true
+    $owned.CommandLine = "$python -m woori.worker"
     (Test-ExactCheckoutServiceProcess $owned 'worker') | Should Be $true
     (Test-ExactCheckoutServiceProcess $foreign 'worker') | Should Be $false
   }

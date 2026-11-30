@@ -25,8 +25,10 @@ def dispatch_queue_counts(conn: Any) -> dict[str, int]:
     """One read-only definition for API, CLI and operations dashboard counts."""
     now = datetime.now(UTC)
     mode = conn.execute("SELECT blogger_write_mode,blogger_api_restricted,emergency_stopped FROM publication_mode_settings WHERE scope_type='global' AND scope_key=''").fetchone()
+    controls = conn.execute("SELECT auto_publishing_enabled FROM automation_controls WHERE id=1").fetchone()
     worker = conn.execute("SELECT status,last_seen_at,execution_mode FROM worker_heartbeats WHERE service_name='publication_worker'").fetchone()
-    permitted = bool(mode and mode['blogger_write_mode']=='manual_only'
+    permitted = bool(mode and mode['blogger_write_mode'] in {'manual_only','public_write_approved'}
+        and controls and controls['auto_publishing_enabled']
         and not mode['blogger_api_restricted'] and not mode['emergency_stopped']
         and worker and worker['status']=='running' and worker['last_seen_at']
         and now-worker['last_seen_at']<=timedelta(seconds=45)
@@ -38,13 +40,16 @@ def dispatch_queue_counts(conn: Any) -> dict[str, int]:
         FROM publishing_jobs j WHERE j.status='queued' AND j.adapter_type='blogger_live' AND NOT j.simulation_only""").fetchall()
     result = {'live_queued': 0,'live_due': 0,'auto_paused': 0,'manual_action_required': 0,'preserved_live_queued': len(jobs)}
     for row in jobs:
-        state = pending_state(row['publication_lane'],row['approval_at'],cutoff,permitted)
+        state = pending_state(row['publication_lane'],row['approval_at'],cutoff,False)
         if permitted:
             from .automation_controls import job_permitted
-            if not job_permitted(conn,row['id']):
+            allowed = job_permitted(conn,row['id'])
+            if not allowed:
                 state='manual_action_required' if row['publication_lane']=='manual' else 'auto_paused'
             elif row['publication_lane']!='manual':
                 state='queued'
+            else:
+                state=pending_state(row['publication_lane'],row['approval_at'],cutoff,True)
         if state=='queued':
             result['live_queued'] += 1
             result['live_due'] += int(row['scheduled_at']<=now and row['available_at']<=now)
