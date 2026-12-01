@@ -33,9 +33,34 @@ def test_shared_queue_counts_preserve_raw_queue_but_never_count_auto_as_dispatch
                 return Rows([{'blogger_write_mode':'manual_only','blogger_api_restricted':True,'emergency_stopped':True}])
             if 'FROM worker_heartbeats' in query:
                 return Rows([{'status':'running','last_seen_at':now,'execution_mode':'operations-manual-confirmed'}])
+            if 'FROM automation_controls' in query:
+                return Rows([{'auto_publishing_enabled':True}])
             if 'max(created_at) cutoff' in query:
                 return Rows([{'cutoff':now}])
             return Rows([{'publication_lane':'trends_auto','approval_at':None,'scheduled_at':now,'available_at':now}])
     result=dispatch_queue_counts(Conn())
     assert result['live_queued']==result['live_due']==0
     assert result['preserved_live_queued']==result['auto_paused']==1
+
+
+def test_auto_mode_counts_approved_manual_as_queued_not_blocked(monkeypatch):
+    from woori import automation_controls
+    from woori.publication_read_state import dispatch_queue_counts
+    now = datetime.now(UTC)
+    class Rows:
+        def __init__(self, rows): self.rows = rows
+        def fetchone(self): return self.rows[0]
+        def fetchall(self): return self.rows
+    class Conn:
+        def execute(self, query):
+            if 'FROM publication_mode_settings' in query:
+                return Rows([{'blogger_write_mode':'public_write_approved','blogger_api_restricted':False,'emergency_stopped':False}])
+            if 'FROM automation_controls' in query: return Rows([{'auto_publishing_enabled':True}])
+            if 'FROM worker_heartbeats' in query:
+                return Rows([{'status':'running','last_seen_at':now,'execution_mode':'operations-scheduled-auto-and-manual-and-trends'}])
+            if 'max(created_at) cutoff' in query: return Rows([{'cutoff':now-timedelta(days=1)}])
+            return Rows([{'id':'job','publication_lane':'manual','approval_at':now,'scheduled_at':now,'available_at':now+timedelta(minutes=10)}])
+    monkeypatch.setattr(automation_controls, 'job_permitted', lambda _conn, _job: True)
+    counts = dispatch_queue_counts(Conn())
+    assert counts['live_queued'] == 1
+    assert counts['live_due'] == counts['manual_action_required'] == 0
