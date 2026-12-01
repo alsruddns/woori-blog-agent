@@ -29,7 +29,7 @@ def main() -> None:
         command = [request["executable"], *arguments]
     with open(request["stdout"], "wb") as stdout, open(request["stderr"], "wb") as stderr:
         process = subprocess.Popen(
-            command, executable=request["executable"],
+            command,
             cwd=request["cwd"], stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )

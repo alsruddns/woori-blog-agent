@@ -3,6 +3,16 @@
 . (Join-Path $PSScriptRoot '..\manage-autostart.ps1') -Action status
 
 Describe 'Windows service lifecycle ownership and startup policy' {
+  It 'launches PowerShell by name without a console and keeps its exit status' {
+    $logs = Get-ProjectLogDirectory
+    $name = [guid]::NewGuid().ToString('N')
+    $stdout = Join-Path $logs "powershell-test-$name.out"
+    $stderr = Join-Path $logs "powershell-test-$name.err"
+    $proc = Start-NoConsoleProcess 'powershell.exe' @('-NoProfile','-Command','Start-Sleep -Seconds 3; exit 7') $stdout $stderr
+    $null = $proc.Handle
+    $proc.WaitForExit(10000) | Should Be $true
+    $proc.ExitCode | Should Be 7
+  }
   It 'constructs worker command lines that the identity guard recognizes' {
     $python = Join-Path $script:ProjectRoot '.venv\Scripts\python.exe'
     $helper = Join-Path $script:ProjectRoot 'scripts\launch-no-console.py'
