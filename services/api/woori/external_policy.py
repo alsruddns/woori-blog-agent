@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
+from urllib.parse import urlsplit
 
 import httpx
 import psycopg
@@ -365,6 +366,37 @@ def authorize_codex_chatgpt_process(auth_status: str) -> None:
         raise ExternalCallBlocked('codex_billable_credentials_present')
     if auth_status.strip() != 'Logged in using ChatGPT':
         raise ExternalCallBlocked('codex_chatgpt_login_required')
+
+
+def authorize_naver_blog_browser(blog_id: str) -> None:
+    """Admission for the operator-approved desktop SmartEditor pilot."""
+    if blog_id != "min6834":
+        raise ExternalCallBlocked("naver_browser_pilot_only")
+    if billing_credential_names():
+        raise ExternalCallBlocked("naver_billable_credentials_present")
+
+
+def naver_browser_request_allowed(url: str, method: str, navigation: bool) -> bool:
+    """Limit browser-origin traffic to the editor and its first-party assets."""
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.username or parts.password or parts.port not in (443, None):
+            return False
+    except ValueError:
+        return False
+    host = parts.hostname or ""
+    if navigation:
+        return method == "GET" and (
+            host == "nid.naver.com"
+            or (host == "blog.naver.com" and parts.path in {
+                "/min6834", "/min6834/postwrite", "/PostList.naver", "/PostView.naver",
+            })
+        )
+    if host == "blog.naver.com":
+        return method in {"GET", "POST", "OPTIONS"}
+    if host.endswith(".pstatic.net"):
+        return method in {"GET", "HEAD"}
+    return False
 
 
 BLOGGER_APPROVAL_EVENT = "external.blogger.cost_policy.approved"

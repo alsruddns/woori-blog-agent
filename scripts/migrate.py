@@ -7,7 +7,7 @@ import psycopg
 from dotenv import dotenv_values
 
 root = Path(__file__).resolve().parents[1]
-MAX_SUPPORTED_SCHEMA_VERSION = 94
+MAX_SUPPORTED_SCHEMA_VERSION = 96
 parser = argparse.ArgumentParser()
 parser.add_argument("--status", action="store_true", help="Read-only operations schema version check")
 args = parser.parse_args()
@@ -414,4 +414,12 @@ with psycopg.connect(url) as conn:
         conn.execute("SET LOCAL lock_timeout='3s'")
         conn.execute("SET LOCAL statement_timeout='30s'")
         conn.execute((root / 'scripts/094_naver_hourly_editorial.sql').read_text(encoding='utf-8'), prepare=False)
-print("Project migrations through 094 verified")
+    if current < 95:
+        conn.execute("SET LOCAL lock_timeout='3s'")
+        conn.execute("SET LOCAL statement_timeout='30s'")
+        conn.execute((root / 'scripts/095_naver_slot_targets.sql').read_text(encoding='utf-8'), prepare=False)
+    if current < 96:
+        conn.execute("SET LOCAL lock_timeout='3s'")
+        conn.execute("SET LOCAL statement_timeout='30s'")
+        conn.execute((root / 'scripts/096_naver_reservations.sql').read_text(encoding='utf-8'), prepare=False)
+print("Project migrations through 096 verified")

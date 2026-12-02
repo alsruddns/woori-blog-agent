@@ -87,6 +87,8 @@ MIGRATIONS = [ROOT / "scripts" / f"{i:03d}_{name}.sql" for i, name in [
     (92, "trends_de_vn_publication_geos"),
     (93, "ten_minute_interval_and_trends_language_policy"),
     (94, "naver_hourly_editorial"),
+    (95, "naver_slot_targets"),
+    (96, "naver_reservations"),
 ]]
 
 

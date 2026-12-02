@@ -2,11 +2,11 @@
 
 정치, 경제, 종합 블로그에 각각 정각 1건을 배정한다. 24시간 계획 용량은 72건이다. 매시 정각에 다음 정각 분량을 준비하고, 발행 5분 전까지 초안 저장을 마친다. 중복이거나 출처가 부족하면 해당 슬롯을 보류한다. 지난 슬롯을 다음 시간에 몰아서 처리하지 않는다.
 
-| 블로그 | 순환 주제 |
-|---|---|
-| 정치 | 국회·입법 → 정부·정책 → 외교·안보 → 지방자치 |
-| 경제 | 거시경제·금리 → 산업·기업 → 시장·환율 → 고용·생활경제 |
-| 종합 | IT → 자동차·모빌리티 → 사회 이슈 → 과학·생활 |
+| 블로그 | 네이버 대상 | 순환 주제 |
+|---|---|---|
+| 정치 | [Politics Journal](https://blog.naver.com/krdd123) · 정치 | 국회·입법 → 정부·정책 → 외교·안보 → 지방자치 |
+| 경제 | [Economy Journal](https://blog.naver.com/humor_log) · 경제 | 거시경제·금리 → 산업·기업 → 시장·환율 → 고용·생활경제 |
+| 종합 | [Trend Journal](https://blog.naver.com/min6834) | AI·IT·테크 → 자동차·모빌리티 → 이슈 → 가전·생활제품 |
 
 ## 구현된 단계
 
@@ -17,25 +17,38 @@
 
 ### 로컬 실행
 
-아래 명령은 이 프로젝트 체크아웃과 프로젝트 가상환경을 사용한다. `tick`, `list`, `export`는 대상 DB에 마이그레이션 094가 적용되어 있어야 한다. `tick`은 승인된 ChatGPT 로그인과 Pillow 설치가 필요하다. Windows 밖에서는 `--font`로 한글 TrueType 글꼴을 지정한다.
+아래 명령은 이 프로젝트 체크아웃과 프로젝트 가상환경을 사용한다. `tick`, `list`, `export`는 대상 DB에 마이그레이션 096까지 적용되어 있어야 한다. `tick`은 승인된 ChatGPT 로그인과 Pillow 설치가 필요하다. Windows 밖에서는 `--font`로 한글 TrueType 글꼴을 지정한다. 첫 운영 범위는 종합으로 제한한다.
 
 ```powershell
 .venv/Scripts/python -m pip install -e '.[naver]'
-.venv/Scripts/python -m woori.naver_hourly plan
-.venv/Scripts/python -m woori.naver_hourly tick
+.venv/Scripts/python -m woori.naver_hourly plan --blog general
+.venv/Scripts/python -m woori.naver_hourly tick --blog general
 .venv/Scripts/python -m woori.naver_hourly list
 .venv/Scripts/python -m woori.naver_hourly export <slot-id> <new-directory>
 ```
 
 `plan`은 DB 접속 없이 계산 결과만 출력한다. `tick` 1회는 다음 정각 슬롯만 다룬다. `export`는 새 폴더에 `draft.json`, `article.txt`, `thumbnail.png`를 쓴다. `--font`나 패키지 상태가 맞지 않으면 작업을 시작하기 전에 중단한다.
 
-## 네이버 예약 등록 연결 설계
+## 종합 블로그 예약 등록
 
-- 세 공개 블로그 ID를 고정 매핑하고 PC 스마트에디터 ONE의 로그인 세션은 전용 브라우저 프로필에 둔다. 네이버 로그인과 2단계 인증은 계정 소유자가 완료한다. UI 대상과 게시글의 블로그 ID가 매핑과 일치하는지 확인한다.
-- Playwright Chromium으로 제목, 본문, 썸네일, 카테고리, 태그를 채운다. 에디터 내부 구조와 국내 시간대에 표시되는 예약 입력값을 실제 화면에서 확인한 후 접근성 역할·라벨 기반 셀렉터를 확정한다. 계정 및 외부 서비스 설정은 개발 저장소 밖에서 관리한다.
-- 에디터의 예약 모드와 완성된 KST 날짜·시각을 확인한 뒤 제출한다. 네이버 측 예약 목록에서 일치하는 게시물과 시각을 확인해야 `scheduled`로 기록한다. 제출 뒤 목록으로 확인할 수 없으면 결과 미확정으로 기록하고 동일 슬롯의 자동 재제출을 중단한다.
-- 운영 시 Windows 작업 스케줄러에서 정각마다 작업자를 호출한다. 작성과 브라우저 예약은 DB를 통해 전달하고, 최초 확인은 실제 블로그 매핑과 네이버 승인 범위의 예약 건수 및 시간대를 확인한 뒤 진행한다.
+1. `sign-in`으로 `.local/naver/min6834`의 전용 Chrome 프로필을 연다. 사용자 본인이 `min6834`로 로그인한다. 일반 Chrome에서 진행한 로그인은 이 프로필과 공유되지 않는다.
+2. `tick --blog general`로 생성한 초안을 내보내고 내용·출처·이미지를 검토한다. `approve`는 슬롯·카테고리·시각·원고·이미지를 하나의 해시로 묶어 승인 이벤트로 남긴다.
+3. `schedule`은 해당 슬롯만 처리한다. `dispatch`는 먼저 도래하는 승인 슬롯을 한 건 처리한다. 기존 글 복원 안내가 활성화되어 있거나 별도 원고가 편집기에 보이면 쓰기 전에 중단한다.
+4. Playwright가 제목·본문·사진·태그를 입력하고 전체공개, 지정 카테고리, 정각 예약을 화면에서 대조한다. 최종 제출 직전에 `submitting`을 저장한다. 예약 목록의 한 행에서 제목과 시각을 모두 확인하면 `scheduled`로 기록한다. 클릭의 결과가 모호하면 `uncertain`으로 보존하고 재시도하지 않는다. 수동으로 네이버 예약 목록을 대조한다.
 
-현재 코드에는 초안 준비까지 들어 있다. 예약 UI의 실제 블로그 매핑과 화면 확인, 예약 결과 확인, Windows 정각 트리거 연결이 남아 있다.
+```powershell
+.venv/Scripts/python -m woori.naver_reservation sign-in
+.venv/Scripts/python -m woori.naver_reservation approve <slot-id> --actor '<검토자>' --reason '<검토 내용>'
+.venv/Scripts/python -m woori.naver_reservation schedule <slot-id>
+```
+
+실제 예약 한 건을 확인한 뒤 Windows 작업을 등록한다. 작성 작업은 매 정각, 승인된 원고의 예약 디스패치는 5분마다 현재 로그인된 Windows 사용자 세션으로 실행된다. `-WhatIf`는 두 작업의 등록 계획을 표시한다.
+
+```powershell
+.\scripts\register-naver-general-tasks.ps1 -WhatIf
+.\scripts\register-naver-general-tasks.ps1
+```
+
+실제 로그인된 Chrome의 편집기와 예약 설정을 확인했다. 예약 목록의 확인 규칙과 기존 복원 안내에서 중지하는 동작은 로컬 브라우저로 테스트했다. 전용 프로필 연결과 실제 썸네일 업로드·예약 제출 및 목록 확인은 운영 검증 단계다.
 
 공식 문서 [네이버 예약 글 등록 방법](https://help.naver.com/service/5593/contents/15428?lang=ko&osType=PC) · [Playwright Python Locators](https://playwright.dev/python/docs/locators) · [Playwright 전용 프로필](https://playwright.dev/python/docs/api/class-browsertype#browser-type-launch-persistent-context)
