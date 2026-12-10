@@ -31,7 +31,18 @@ def test_trends_information_density_is_followup_when_core_evidence_is_present() 
     assert any("machine_quality_not_passed" in item["description"] for item in result["followups"])
     assert result["safe_html"]
     item["claims"][0]["verification_status"] = "unverified"
-    assert "claims_or_sources_not_verified" in assess_trends_article(item, body)["reasons"]
+    unverified = assess_trends_article(item, body)
+    assert "claims_or_sources_not_verified" not in unverified["reasons"]
+    assert "claims_or_sources_not_verified" in unverified["remediation_codes"]
+
+
+def test_source_free_trends_body_is_not_held_for_missing_evidence() -> None:
+    item = {"title": "Regional rail timetable update", "category": "general-news", "sources": [], "claims": []}
+    body = "Regional rail services have a revised timetable for the coming week. " * 3
+    result = assess_trends_article(item, body)
+    assert "claims_or_sources_not_verified" not in result["reasons"]
+    assert "claims_or_sources_not_verified" in result["remediation_codes"]
+    assert result["claims_promoted"] is False
 
 
 def test_all_unverified_japan_claims_block_trends_publication() -> None:

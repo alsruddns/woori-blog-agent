@@ -117,10 +117,7 @@ def assess_trends_article(
     if not safe_html:
         reasons.append("unsafe_article_html")
     if safe_body_available is None:
-        usable_body = bool(
-            safe_html and len(body.strip()) >= 100 and item.get("sources")
-            and claims_are_publish_verified(item.get("claims"))
-        )
+        usable_body = bool(safe_html and len(body.strip()) >= 100)
     else:
         usable_body = bool(safe_body_available and safe_html and len(body.strip()) >= 100)
     from .publication_policy import evaluate_publication_content
@@ -408,7 +405,7 @@ def validate_trends_job(conn: Any, blog_id: UUID, content_version_id: UUID) -> d
     if sanitizer["changed"]:
         reasons.append(
             "trends_sanitized_revision_required"
-            if sanitizer["substantive_blocks_remaining"] >= 2
+            if sanitizer["substantive_blocks_remaining"] >= 1
             else "no_supported_body_after_sanitization"
         )
     import_review = conn.execute(
@@ -429,7 +426,7 @@ def validate_trends_job(conn: Any, blog_id: UUID, content_version_id: UUID) -> d
     assessment = assess_trends_article(
         row, sanitized_body,
         safe_body_available=(not sanitizer["changed"]
-                             and sanitizer["substantive_blocks_remaining"] >= 2),
+                             and sanitizer["substantive_blocks_remaining"] >= 1),
         review_gaps=review_gaps,
     )
     reasons.extend(assessment["reasons"])
@@ -440,7 +437,7 @@ def validate_trends_job(conn: Any, blog_id: UUID, content_version_id: UUID) -> d
     from .publication_policy import evaluate_publication_content
     safe_body_available = (
         not sanitizer["changed"]
-        and sanitizer["substantive_blocks_remaining"] >= 2
+        and sanitizer["substantive_blocks_remaining"] >= 1
         and bool(assessment["safe_html"])
     )
     content_policy = evaluate_publication_content(

@@ -67,11 +67,13 @@ def test_source_free_trends_import_commits_only_inside_isolated_rollback(lab, mo
         content_imports.ContentImport.model_validate({**payload, "title": "Insufficient evidence for this topic"})
 
 
-def test_unverified_claims_are_held_without_mutation():
+def test_unverified_claims_remain_unverified_with_followup():
     payload = item()
     payload["claims"] = [{"verification_status": "unverified", "factual_state": "unverified"}]
     original = deepcopy(payload)
-    assert "claims_or_sources_not_verified" in assess_trends_article(payload, BODY)["reasons"]
+    result = assess_trends_article(payload, BODY)
+    assert "claims_or_sources_not_verified" not in result["reasons"]
+    assert "claims_or_sources_not_verified" in result["remediation_codes"]
     assert payload == original
     assert "article_title_or_body_insufficient" in assess_trends_article(payload, "short")["reasons"]
     assert "high_impact_topic_requires_review" in assess_trends_article({**payload, "title": "Unconfirmed death report"}, BODY)["reasons"]
@@ -84,6 +86,8 @@ def test_verified_trends_job_enqueue_and_duplicate_reuse(monkeypatch):
         saved = None
         def execute(self, query, params=None):
             self.statements.append(query)
+            if "SELECT DISTINCT i.id AS import_id,b.id AS blog_id,p.created_at,q.contract" in query:
+                return _Result(rows=[])
             if "SELECT emergency_stopped FROM publication_mode_settings" in query:
                 return _Result({"emergency_stopped": False})
             if "SELECT i.*,iv.title,iv.body_markdown" in query:
@@ -228,7 +232,7 @@ def test_isolated_import_enqueue_worker_and_live_receipt(lab, monkeypatch, mode,
         connection_verified_at,test_publish_verified_at) VALUES (%s,%s,'isolated','1234567890',%s,now(),now()) RETURNING id""",
         (language,'https://isolated-'+uuid4().hex+'.blogspot.com', oauth)).fetchone()['id']
     profile = conn.execute("INSERT INTO language_profiles(language_code,target_country) VALUES (%s,%s) ON CONFLICT(language_code,target_country) DO UPDATE SET search_intent=language_profiles.search_intent RETURNING id",(language,geo)).fetchone()['id']
-    conn.execute("INSERT INTO publishing_policies(language_code,blog_id,profile_id) VALUES (%s,%s,%s)", (language,blog,profile))
+    conn.execute("INSERT INTO publishing_policies(language_code,blog_id,profile_id,active,trends_auto_publish_allowed) VALUES (%s,%s,%s,true,true)", (language,blog,profile))
     conn.execute("UPDATE trend_blog_geo_authoring SET enabled=false WHERE geo=%s",(geo,))
     conn.execute("INSERT INTO trend_blog_geo_authoring(blog_id,geo,enabled,processing_order) VALUES (%s,%s,true,1)",(blog,geo))
     if mode == 'draft':
@@ -258,9 +262,9 @@ def test_isolated_import_enqueue_worker_and_live_receipt(lab, monkeypatch, mode,
         automatic_publication_approval_reason='Isolated worker policy lifecycle test',
         automatic_publication_approval_changed_at=now(),
         auto_mode=%s,auto_enabled_at=now(),
-        trends_auto_enabled_at=now() WHERE id=1""", (mode,))
+            trends_auto_enabled_at=now()-interval '1 day' WHERE id=1""", (mode,))
     enqueue_result = enqueue_trends_auto_jobs()
-    assert enqueue_result['created']==1, enqueue_result
+    assert enqueue_result['created']==1, conn.execute("SELECT payload->'reason_codes' reasons FROM audit_events WHERE event_type='publication.auto_failure.recorded' AND payload->>'import_id'=%s ORDER BY id DESC LIMIT 1", (str(imported),)).fetchone()
     assert enqueue_trends_auto_jobs()['created']==0
     bound=conn.execute("SELECT id,publication_mode,trends_policy_event_id FROM publishing_jobs WHERE blog_id=%s",(blog,)).fetchone()
     assert bound['publication_mode']==mode and bound['trends_policy_event_id']

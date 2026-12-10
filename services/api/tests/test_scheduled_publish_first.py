@@ -7,6 +7,21 @@ from woori.scheduled_auto_verification import (
 )
 
 
+def test_source_free_scheduled_article_remains_unverified_but_is_not_blocked():
+    body = "The local transit service announced a revised timetable for the coming week. " * 3
+    imported = {"id": "example", "generation_method": "chatgpt_scheduled_export", "claims": [], "sources": []}
+    sanitized = sanitize_scheduled_body(body, [], verified_claim_ids=set(), source_rights={})
+    evidence = evaluate_scheduled_evidence(imported, version_sha256="b" * 64,
+        source_proofs={}, human_review=None, scheduled_publish_first=True, article_body=body)
+    policy = evaluate_publication_content(evidence["reasons"],
+        safe_body_available=sanitized["substantive_blocks_remaining"] >= 1,
+        existing_followups=evidence["followups"], scheduled_evidence_gaps_allowed=True)
+    assert "claims_or_sources_missing" in evidence["reasons"]
+    assert "claims_or_sources_missing" in policy["remediation_codes"]
+    assert policy["blockers"] == []
+    assert evidence["checks"]["human_claim_review_present"] is False
+
+
 def _scheduled_fixture(rights_status: str = "quotation_review_required"):
     imported = {
         "id": "import-1",

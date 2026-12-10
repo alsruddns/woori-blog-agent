@@ -256,7 +256,7 @@ def _scheduled_eligibility(conn: Any, imported: Any, version: Any, blog: Any) ->
     )
     removed_claim_ids = set(sanitizer.get("removed_claim_ids") or [])
     claims = [claim for claim in claims if str(claim.get("claim_id") or "") not in removed_claim_ids]
-    if sanitizer['substantive_blocks_remaining'] < 2:
+    if sanitizer['substantive_blocks_remaining'] < 1:
         reasons.append('no_supported_body_after_sanitization')
     sanitized_body = sanitizer["body_markdown"]
     sanitized_source_ids = set(re.findall(r"\[source:([A-Za-z0-9_-]+)\]", sanitized_body))
@@ -297,7 +297,7 @@ def _scheduled_eligibility(conn: Any, imported: Any, version: Any, blog: Any) ->
             reasons.append("same_event_already_queued_or_published")
     from .publication_policy import evaluate_publication_content
     safe_body_available = (
-        sanitizer["substantive_blocks_remaining"] >= 2
+        sanitizer["substantive_blocks_remaining"] >= 1
         and bool(assessment and assessment.get("safe_html"))
         and "no_supported_body_after_sanitization" not in reasons
     )

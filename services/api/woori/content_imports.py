@@ -1622,8 +1622,9 @@ def _prepare_publishable_version(
 ) -> dict[str, Any]:
     """Evidence-aware sanitizer shared by scheduled and Trends imports.
 
-    A sanitized revision is never created when the source evidence cannot support
-    at least two substantive paragraphs. Existing versions remain immutable.
+    A sanitized revision requires a substantive body. Missing source review is
+    retained as a follow-up rather than treated as proof the text is false.
+    Existing versions remain immutable.
     """
     from .scheduled_auto_verification import sanitize_scheduled_body, verified_scheduled_claim_ids
 
@@ -1700,7 +1701,7 @@ def _prepare_publishable_version(
         if not sanitized["changed"]:
             return {"status": "unchanged", "version_id": str(latest["id"]),
                     "body_sha256": sanitized["output_sha256"]}
-        if (sanitized["substantive_blocks_remaining"] < 2
+        if (sanitized["substantive_blocks_remaining"] < 1
             or len(sanitized["body_markdown"]) < 100):
             prior = conn.execute(
                 """SELECT 1 FROM audit_events WHERE event_type=%s
