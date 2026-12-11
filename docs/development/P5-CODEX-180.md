@@ -11,7 +11,10 @@
   - `apps/dashboard/app/publishing/publication-manager.tsx`
   - `apps/dashboard/e2e/P5-CODEX-110-grid-publish.spec.ts`
   - `docs/development/P5-CODEX-180.md`
-- 테스트 결과: 단건/일괄 화면 E2E, lint, typecheck 결과를 검증 후 기록함.
-- 커밋 해시: 이 작업 기록을 포함한 커밋은 `git log`의 P5-CODEX-180 항목에서 확인.
+- 테스트 결과: `P5-CODEX-110-grid-publish.spec.ts --project=desktop` 7건 통과(단건·일괄 포함). ESLint, TypeScript typecheck, isolated production build 통과. 반영 스크립트 API 관련 테스트 6건 통과.
+- 커밋 해시: 기능 커밋 `045cfd374dc5add57148bb51131914b77d88ed68` (`Feature : [Publishing] Add bulk manual publish`); 이 기록의 운영 반영 후속 커밋은 Git 이력에서 확인.
 - 관련 문서: `AGENTS.md`의 P5-CODEX-104, Rules 1-10; [P5-CODEX-110 grid publish E2E](../../apps/dashboard/e2e/P5-CODEX-110-grid-publish.spec.ts).
-- 남은 문제: 서비스 반영 후 Dashboard HTTP 및 운영 화면을 확인해야 함. 실제 Blogger 게시 요청은 선택자의 명시 동의 이후 Worker가 처리하며, 화면 테스트는 외부 Blogger 공개 쓰기를 수행하지 않음.
+- 서비스 반영 결과: 기능 커밋은 `origin/develop`에 push됨. 검증된 프로덕션 빌드로 Dashboard가 시작되어 `GET /research` 및 `GET /publishing` HTTP 200을 확인함.
+- 운영 제한: 저장소 반영 스크립트는 API를 180초간 정상 종료하려 했지만 Uvicorn이 장기 실행 중인 요청을 기다려 종료에 실패함. API listener는 내려갔으나 프로세스 PID 7104/22012가 남아 안전 시작 스크립트가 새 API 인스턴스 실행을 거부함. PostgreSQL에서 장기 active query가 관찰되어 프로세스나 DB 세션은 강제 종료하지 않음. 따라서 API 현재 `/health`는 응답하지 않고 Publication Worker는 이전 적용 커밋에 남아 있음. 일괄 발행 UI는 배포됐으나 API가 복구되기 전까지 운영 사용은 보장되지 않음.
+- 운영 감사: 작업 시작 이벤트 `audit_events.id=1877360`; 반영 상태 후속 이벤트를 append-only로 추가함.
+- 남은 문제: API 장기 요청/쿼리가 자연 종료된 뒤 API와 필요한 Worker를 재기동하고 API health 200을 확인해야 함. 실제 Blogger 게시 요청은 선택자의 명시 동의 이후 Worker가 처리하며, 화면 테스트는 외부 Blogger 공개 쓰기를 수행하지 않음.
