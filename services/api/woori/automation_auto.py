@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +16,36 @@ from . import publication_origin
 from .db import connection
 
 AUTO_JOB: ContextVar[str | None] = ContextVar("automation_job", default=None)
+
+
+def verified_high_volume_trends(conn: Any, version: UUID, blog: UUID) -> bool:
+    """Use only the exact request's linked regional observation and slot."""
+    rows = conn.execute(
+        """SELECT DISTINCT o.id,o.source_volume_lower_bound,s.slot_at,
+            q.contract->>'collection_slot' collection_slot
+        FROM external_content_import_content_links link
+        JOIN external_content_imports i ON i.id=link.import_id
+        JOIN codex_authoring_jobs j ON j.import_id=i.id AND j.job_type='google_trends'
+        JOIN trend_generation_requests q ON q.authoring_job_id=j.id AND q.state='imported'
+        JOIN trend_topic_memberships m ON m.topic_id=q.topic_id
+        JOIN trend_observations o ON o.id=m.observation_id
+        JOIN trend_collection_slots s ON s.run_id=o.run_id AND s.geo=o.geo
+        WHERE link.content_version_id=%s AND i.generation_method='codex_trends_export'
+          AND q.contract->>'target_blog_id'=%s AND q.contract->>'source_country'=o.geo
+          AND jsonb_typeof(q.contract->'source_observation_ids')='array'
+          AND (q.contract->'source_observation_ids') ? o.id::text""",
+        (version, str(blog)),
+    ).fetchall()
+    matched = []
+    for row in rows:
+        try:
+            slot = datetime.fromisoformat(str(row['collection_slot']))
+            if slot.tzinfo is not None and row['slot_at'] == slot:
+                matched.append(row)
+        except (TypeError, ValueError):
+            continue
+    return bool(len(matched) == 1 and matched[0]['source_volume_lower_bound'] is not None
+                and matched[0]['source_volume_lower_bound'] >= 5000)
 
 
 @contextmanager
@@ -128,7 +159,9 @@ def readiness(
         AND engine_version=%s AND stage='static' AND status='completed' ORDER BY created_at DESC LIMIT 1""",
         (version, QUALITY_VERSION),
     ).fetchone()
-    if ((not report and origin["kind"] != "scheduled")
+    high_volume = (not report and origin["kind"] == "google_trends"
+                   and verified_high_volume_trends(conn, version, blog))
+    if ((not report and origin["kind"] != "scheduled" and not high_volume)
             or (report and report["result"].get("checks", {}).get("safe_html") is False)):
         reasons.append("quality_review_required")
     newest = conn.execute(
