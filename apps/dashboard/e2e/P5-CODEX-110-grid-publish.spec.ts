@@ -1,5 +1,41 @@
 import { expect, test } from "playwright/test";
 
+test("review-needed manuscripts can be selected and queued for manual publication in one confirmed batch", async ({page})=>{
+  const blogA="a1a1a1a1-aaaa-4aaa-8aaa-aaaaaaaaaaaa",blogB="b2b2b2b2-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const versionA="11111111-1111-4111-8111-111111111111",versionB="22222222-2222-4222-8222-222222222222";
+  const importA="33333333-3333-4333-8333-333333333333",importB="44444444-4444-4444-8444-444444444444";
+  const requests:Array<Record<string,unknown>>=[];
+  await page.route("**/api/publications?*",route=>route.fulfill({json:{
+    view:"review",items:[
+      {id:"row-a",content_version_id:versionA,import_id:importA,title:"Batch manuscript A",language_code:"en",blog_id:blogA,blog_name:"Blog A",url:"https://a.example",status:"review_needed"},
+      {id:"row-b",content_version_id:versionB,import_id:importB,title:"Batch manuscript B",language_code:"ko",blog_id:blogB,blog_name:"Blog B",url:"https://b.example",status:"review_needed"},
+    ],candidates:[],jobs:[],page:1,page_count:1,total_count:2,summary:{review:2},mode_policy:{migration_required:false,default_mode:"manual",settings:[],languages:[],blogs:[],emergency_stopped:false,operations_auto_approved:false,live_auto_enabled:false,real_writes_enabled:false},worker:null,queued_mock_jobs:0,real_writes_enabled:false,publish_ready_enabled:false,adapter_available:"mock",auto_candidate_count:0,auto_runtime_status:"idle",
+  }}));
+  await page.route("**/api/publications/scheduled-auto-first-post?*",route=>{
+    const isA=new URL(route.request().url()).searchParams.get("import_id")===importA;
+    const version=isA?versionA:versionB;
+    return route.fulfill({json:{targets:[{id:isA?blogA:blogB,manual_publication:{eligible:true,blockers:[],content_version_id:version,title_sha256:(isA?"a":"d").repeat(64),body_sha256:(isA?"b":"e").repeat(64),html_sha256:(isA?"c":"f").repeat(64)}}]}});
+  });
+  await page.route("**/api/publications/manual-live-requests",async route=>{
+    requests.push(route.request().postDataJSON() as Record<string,unknown>);
+    await route.fulfill({status:201,json:{id:`job-${requests.length}`,duplicate:false,public_write_performed:false}});
+  });
+  await page.goto("/publishing?view=review");
+  await page.getByRole("tab",{name:"검토 필요"}).click();
+  await page.getByRole("checkbox",{name:"Batch manuscript A 선택"}).check();
+  await page.getByRole("checkbox",{name:"Batch manuscript B 선택"}).check();
+  await page.getByRole("button",{name:"선택 원고 일괄 수동 발행"}).click();
+  const dialog=page.getByRole("dialog",{name:"선택 원고 일괄 수동 발행 확인"});
+  await expect(dialog).toContainText("발행 가능 2건");
+  await expect(dialog.getByRole("button",{name:"발행 가능 2건 요청"})).toBeEnabled();
+  expect(requests).toHaveLength(0);
+  await dialog.getByRole("button",{name:"발행 가능 2건 요청"}).click();
+  await expect(page.getByRole("status").filter({hasText:"새 Job 2건"})).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests.map(request=>request.content_version_id).sort()).toEqual([versionA,versionB].sort());
+  expect(requests.every(request=>request.publication_mode==="publish"&&typeof request.idempotency_key==="string")).toBe(true);
+});
+
 test("grid manual publish sends one direct exact-version request without a detail modal", async ({ page }) => {
   const version = "11111111-1111-4111-8111-111111111111";
   const blog = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
@@ -121,9 +157,8 @@ test("manual preflight errors remain visible and held manuscripts cannot create 
   await page.getByRole("button", { name: "수동 발행" }).click();
   await expect(page.getByRole("dialog", { name: "수동 발행 큐 등록 확인" })).toHaveCount(0);
   const blockerAlert=page.locator("p[role=alert].quality-held");
-  await expect(blockerAlert).toContainText("주장과 연결된 검증 근거가 부족합니다.");
-  await expect(blockerAlert).toContainText("사람의 편집 검토가 완료되지 않았습니다.");
-  await expect(blockerAlert).toContainText("공개 발행 적격 상태가 아닙니다.");
+  await expect(blockerAlert).toContainText("현재 발행할 수 없습니다.");
+  await expect(blockerAlert).toContainText("출처 또는 주장 근거 확인이 완료되지 않았습니다.");
   expect(manualPosts).toBe(0);
 });
 

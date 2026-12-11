@@ -26,6 +26,7 @@ type Item = {
   previous_view?: string; discard_reason?: string; discard_actor?: string; discarded_at?: string;
 };
 type ManualPreview = { eligible?: boolean; request_available?: boolean; blockers?: string[]; title?: string; body?: string; title_sha256?: string; body_sha256?: string; html_sha256?: string; content_version_id?: string; generation_method?: string; publish_ready?: boolean; followups?: Array<{issue_type?:string;severity?:string;description?:string}>; seo?: {search_description?:string|null;search_description_stored?:boolean;blogger_api_supported?:boolean;manual_entry_required?:boolean;blogger_delivery_status?:string;html_meta_description_verified?:boolean;robots_indexing_status?:string;canonical_status?:string} };
+type BulkManualTarget = { item: Item; eligible: boolean; manual?: ManualPreview; error?: string };
 type ModeSetting = { scope_type: string; scope_key: string; configured_mode: string; daily_auto_limit: number; minimum_interval_minutes: number; allowed_start_hour?:number; allowed_end_hour?:number; timezone?:string; allowed_categories?:string[]; excluded_topics?:string[]; max_source_age_hours?:number; retry_limit?:number };
 export type PublicationData = {
   candidates: Item[]; items?: Item[]; view?: string; summary?: Record<string, number>; total_count?: number;
@@ -72,6 +73,9 @@ export default function PublicationManager({ initial,initialFilters={} }: { init
   const [discardBusy,setDiscardBusy]=useState(false);
   const [quickPublishLoading,setQuickPublishLoading]=useState(false);
   const [quickPublishBusy,setQuickPublishBusy]=useState(false);
+  const [bulkManualTargets,setBulkManualTargets]=useState<BulkManualTarget[]>([]);
+  const [bulkManualLoading,setBulkManualLoading]=useState(false);
+  const [bulkManualBusy,setBulkManualBusy]=useState(false);
   const [pendingManualJobId,setPendingManualJobId]=useState<string|null>(null);
   const searchTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const refreshRequest=useRef(0);
@@ -184,6 +188,70 @@ export default function PublicationManager({ initial,initialFilters={} }: { init
       const message=cause instanceof Error?cause.message:"수동 발행 요청을 처리하지 못했습니다.";
       setError(message);setNotice("발행 요청은 등록되지 않았으며 Blogger 쓰기도 시작되지 않았습니다.");
     }finally{setQuickPublishLoading(false);setQuickPublishBusy(false);}
+  }
+  async function prepareBulkManualPublish(){
+    if(bulkManualLoading||bulkManualBusy)return;
+    const targets=items.filter(item=>selection.includes(itemKey(item)));
+    if(view!=="review"||targets.length<2){setError("검토 필요 탭에서 원고를 2건 이상 선택하세요.");return;}
+    setBulkManualLoading(true);setError("");setNotice("선택 원고의 최신 버전과 발행 조건을 확인하고 있습니다.");
+    const results:BulkManualTarget[]=[];
+    for(const item of targets){
+      try{
+        if(!item.import_id)throw new Error("Research Import 연결이 없습니다.");
+        const response=await fetch(`/api/publications/scheduled-auto-first-post?import_id=${encodeURIComponent(item.import_id)}`,{cache:"no-store"});
+        const result=await response.json().catch(()=>({})) as {targets?:Array<{id?:string;manual_publication?:ManualPreview}>;detail?:string;error?:string;code?:string};
+        if(!response.ok)throw new Error(result.detail?publicationApiErrorText(result.detail):result.error??`최신 발행 검사 HTTP ${response.status}${result.code?` · ${result.code}`:""}`);
+        const target=result.targets?.find(candidate=>candidate.id===item.blog_id);
+        const manual=target?.manual_publication;
+        if(!target)throw new Error("대상 Blogger 매핑을 찾지 못했습니다.");
+        if(!manual)throw new Error("서버가 발행 조건을 반환하지 않았습니다.");
+        if(manual.content_version_id!==item.content_version_id)throw new Error("목록 이후 원고 버전이 바뀌었습니다. 새로고침이 필요합니다.");
+        if(manual.eligible!==true)throw new Error(publicationReasonsText(manual.blockers??[])||"현재 발행 자격이 없습니다.");
+        if(!manual.title_sha256||!manual.body_sha256||!manual.html_sha256)throw new Error("정확한 원고 버전 해시가 없습니다.");
+        results.push({item,eligible:true,manual});
+      }catch(cause){results.push({item,eligible:false,error:cause instanceof Error?cause.message:"발행 사전 검사를 완료하지 못했습니다."});}
+    }
+    setBulkManualTargets(results);setBulkManualLoading(false);setNotice("");
+  }
+  async function submitBulkManualPublish(){
+    if(bulkManualBusy)return;
+    const eligibleTargets=bulkManualTargets.filter(target=>target.eligible&&target.manual);
+    if(eligibleTargets.length===0){setError("현재 발행 가능한 선택 원고가 없습니다.");return;}
+    setBulkManualBusy(true);setError("");
+    let queued=0,duplicates=0,blocked=0;
+    const outcomes:string[]=[];
+    for(const target of eligibleTargets){
+      const {item,manual:prepared}=target;
+      try{
+        if(!item.import_id||!prepared)throw new Error("사전 확인 정보가 없습니다.");
+        const previewResponse=await fetch(`/api/publications/scheduled-auto-first-post?import_id=${encodeURIComponent(item.import_id)}`,{cache:"no-store"});
+        const preview=await previewResponse.json().catch(()=>({})) as {targets?:Array<{id?:string;manual_publication?:ManualPreview}>;detail?:string;error?:string;code?:string};
+        if(!previewResponse.ok)throw new Error(preview.detail?publicationApiErrorText(preview.detail):preview.error??`최신 발행 검사 HTTP ${previewResponse.status}`);
+        const current=preview.targets?.find(candidate=>candidate.id===item.blog_id)?.manual_publication;
+        if(!current||current.eligible!==true||current.content_version_id!==item.content_version_id
+          ||current.title_sha256!==prepared.title_sha256||current.body_sha256!==prepared.body_sha256||current.html_sha256!==prepared.html_sha256){
+          throw new Error(current?.blockers?.length?publicationReasonsText(current.blockers):"원고 또는 발행 조건이 사전 확인 뒤 변경됐습니다.");
+        }
+        const versionKey=item.content_version_id.replaceAll("-","");
+        const response=await fetch("/api/publications/manual-live-requests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+          content_version_id:item.content_version_id,blog_id:item.blog_id,
+          expected_title_sha256:current.title_sha256,expected_body_sha256:current.body_sha256,expected_html_sha256:current.html_sha256,
+          actor_label:"Dashboard admin action",reason:"검토 필요 탭에서 선택한 정확한 원고 버전의 일괄 LIVE 발행 요청",
+          publication_mode:"publish",confirmation:"PUBLISH THIS EXACT MANUSCRIPT PUBLICLY",
+          idempotency_key:`manual-publish-${versionKey}-${current.body_sha256!.slice(0,24)}`,
+        })});
+        const result=await response.json().catch(()=>({})) as {id?:string;recorded?:boolean;duplicate?:boolean;reasons?:string[];detail?:string;code?:string};
+        if(!response.ok)throw new Error(result.detail?publicationApiErrorText(result.detail):`요청 HTTP ${response.status}${result.code?` · ${result.code}`:""}`);
+        if(result.recorded===false){blocked+=1;outcomes.push(`${item.title}: ${publicationReasonsText(result.reasons??[])||"발행 차단"}`);continue;}
+        if(result.duplicate)duplicates+=1;else queued+=1;
+      }catch(cause){blocked+=1;outcomes.push(`${item.title}: ${cause instanceof Error?cause.message:"요청 실패"}`);}
+    }
+    const eligibleSkipped=bulkManualTargets.filter(target=>!target.eligible);
+    blocked+=eligibleSkipped.length;
+    outcomes.push(...eligibleSkipped.map(target=>`${target.item.title}: ${target.error??"사전 확인 실패"}`));
+    const ids=eligibleTargets.map(target=>itemKey(target.item));
+    setNotice(`일괄 수동 발행 요청 완료 · 새 Job ${queued}건 · 기존 Job ${duplicates}건 · 차단/실패 ${blocked}건${outcomes.length?`\n${outcomes.join("\n")}`:""}`);
+    setBulkManualTargets([]);setSelection(selection.filter(key=>!ids.includes(key)));setBulkManualBusy(false);setMonitorRefresh(value=>value+1);await refresh(1,view);
   }
   async function submitDiscard(){
     if(discardActor.trim().length<2||discardReason.trim().length<10){setError("작업자 2자 이상과 사유 10자 이상을 입력하세요.");return;}
@@ -355,7 +423,7 @@ export default function PublicationManager({ initial,initialFilters={} }: { init
          <label>생성 출처<select value={origin} onChange={event=>{setOrigin(event.target.value);void refresh(1,view,query,{origin:event.target.value});}}><option value="">모든 출처</option>{Object.entries(originLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
         <button type="submit" disabled={loading}>검색</button>
       </form>
-       {(view!=="published")&&<div className="publication-selection-actions"><label><input type="checkbox" checked={items.length>0&&selection.length===items.length} onChange={event=>setSelection(event.target.checked?items.map(itemKey):[])}/> 현재 페이지 전체 선택</label><span>{selection.length}건 선택</span><button type="button" className="secondary-button" disabled={!selection.length} onClick={()=>openDiscard(items.filter(item=>selection.includes(itemKey(item))))}>{view==="discarded"?"선택 복원":"선택 폐기"}</button></div>}
+       {(view!=="published")&&<div className="publication-selection-actions"><label><input type="checkbox" checked={items.length>0&&selection.length===items.length} onChange={event=>setSelection(event.target.checked?items.map(itemKey):[])}/> 현재 페이지 전체 선택</label><span>{selection.length}건 선택</span>{view==="review"&&selection.length>1&&<button type="button" disabled={bulkManualLoading||bulkManualBusy} onClick={()=>void prepareBulkManualPublish()}>{bulkManualLoading?"발행 조건 확인 중…":"선택 원고 일괄 수동 발행"}</button>}<button type="button" className="secondary-button" disabled={!selection.length} onClick={()=>openDiscard(items.filter(item=>selection.includes(itemKey(item))))}>{view==="discarded"?"선택 복원":"선택 폐기"}</button></div>}
        {loading ? <div className="publication-skeleton" role="status">목록을 불러오는 중…</div> : items.length ? <div className="publication-table-scroll"><table><thead><tr>{view!=="published"&&<th>선택</th>}<th>원고</th><th>Google Trends 검색량</th><th>생성 출처</th><th>언어</th><th>대상 블로그</th><th>주제·출처</th><th>상태</th><th>시각</th>{view==="published"&&<th>게시 URL</th>}<th>작업</th></tr></thead><tbody>
         {items.map(item=><tr key={`${item.id}-${item.blog_id}`}>
            {view!=="published"&&<td><input type="checkbox" aria-label={`${item.title} 선택`} checked={selection.includes(itemKey(item))} onChange={event=>setSelection(current=>event.target.checked?[...current,itemKey(item)]:current.filter(key=>key!==itemKey(item)))}/></td>}
@@ -381,6 +449,7 @@ export default function PublicationManager({ initial,initialFilters={} }: { init
       <div className="publication-pagination"><button disabled={page<=1||loading} onClick={()=>void refresh(page-1,view)}>이전</button><span>{page} / {Math.max(data.page_count ?? 0,1)}</span><button disabled={page>=(data.page_count??0)||loading} onClick={()=>void refresh(page+1,view)}>다음</button></div>
      </section>}
      </>}
+     {bulkManualTargets.length>0&&<div className="publication-discard-backdrop" role="presentation"><section role="dialog" aria-modal="true" aria-label="선택 원고 일괄 수동 발행 확인" className="workspace-panel publication-discard-dialog"><h2>선택 원고 일괄 수동 발행</h2><p>선택 {bulkManualTargets.length}건 중 발행 가능 {bulkManualTargets.filter(target=>target.eligible).length}건을 정확한 버전으로 다시 확인한 뒤 개별 Job으로 등록합니다. 제외 원고와 이유도 함께 표시합니다. 실제 게시 결과는 Worker 처리 후 확인됩니다.</p><ul>{bulkManualTargets.map(target=><li key={itemKey(target.item)}><strong>{target.item.title}</strong> · {target.item.blog_name||target.item.url} · Version {target.item.content_version_id.slice(0,8)} · {target.eligible?"발행 가능":`제외: ${target.error??"사전 검사 실패"}`}</li>)}</ul>{error&&<p role="alert" className="quality-held">{error}</p>}<div className="publication-discard-actions"><button type="button" className="secondary-button" disabled={bulkManualBusy} onClick={()=>setBulkManualTargets([])}>취소</button><button type="button" disabled={bulkManualBusy||!bulkManualTargets.some(target=>target.eligible)} onClick={()=>void submitBulkManualPublish()}>{bulkManualBusy?"선택 원고 요청 중…":`발행 가능 ${bulkManualTargets.filter(target=>target.eligible).length}건 요청`}</button></div></section></div>}
      {discardTargets.length>0&&<div className="publication-discard-backdrop" role="presentation"><section role="dialog" aria-modal="true" aria-label={view==="discarded"?"원고 복원 확인":"원고 폐기 확인"} className="workspace-panel publication-discard-dialog">
        <h2>{view==="discarded"?"선택 원고 복원":"선택 원고 폐기"}</h2><p>{discardTargets.length}건 · 기존 Version·Job·감사 기록은 보존됩니다. {view==="discarded"?"복원해도 Job은 다시 실행되지 않습니다.":"Blogger에 이미 시작된 쓰기는 취소를 보장할 수 없습니다."}</p>
        <ul>{discardTargets.map(item=><li key={itemKey(item)}>{item.title} · {item.blog_name||item.url} · {originLabels[item.origin_kind??"unknown"]} · {statusLabel(item.status)}</li>)}</ul>
